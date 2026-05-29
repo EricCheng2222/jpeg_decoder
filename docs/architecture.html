@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Baseline JPEG Decoder &mdash; Architecture</title>
+<style>
+  :root{
+    --bg:#0f1419;
+    --surface:#161d27;
+    --surface-2:#1d2733;
+    --border:#2a3644;
+    --ink:#e6edf3;
+    --ink-soft:#aab6c4;
+    --ink-dim:#7d8b9a;
+    --accent:#4ea1d3;
+    --accent-2:#9d7cff;
+    --green:#56d695;
+    --amber:#f2b94b;
+    --pink:#f06b9b;
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono","Fira Code",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 600px at 80% -10%, rgba(78,161,211,.10), transparent 60%),
+      radial-gradient(900px 500px at 0% 10%, rgba(157,124,255,.08), transparent 55%),
+      var(--bg);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.65;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px 96px;}
+
+  /* ---- header ---- */
+  header.hero{
+    padding:64px 0 40px;
+    border-bottom:1px solid var(--border);
+    margin-bottom:48px;
+  }
+  .eyebrow{
+    font-family:var(--mono);
+    font-size:12px;
+    letter-spacing:.18em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin:0 0 14px;
+  }
+  h1{
+    font-size:clamp(28px,5vw,46px);
+    line-height:1.1;
+    margin:0 0 18px;
+    font-weight:700;
+    letter-spacing:-.02em;
+  }
+  h1 .grad{
+    background:linear-gradient(95deg,var(--accent),var(--accent-2));
+    -webkit-background-clip:text;background-clip:text;
+    -webkit-text-fill-color:transparent;color:transparent;
+  }
+  .lede{font-size:18px;color:var(--ink-soft);max-width:78ch;margin:0;}
+  .badges{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px;}
+  .badge{
+    font-family:var(--mono);font-size:12px;
+    padding:6px 12px;border-radius:999px;
+    background:var(--surface-2);border:1px solid var(--border);
+    color:var(--ink-soft);
+  }
+  .badge.ok{color:var(--green);border-color:rgba(86,214,149,.35);background:rgba(86,214,149,.08);}
+
+  /* ---- sections ---- */
+  section{margin:0 0 56px;}
+  h2{
+    font-size:25px;margin:0 0 6px;letter-spacing:-.01em;
+    display:flex;align-items:baseline;gap:12px;
+  }
+  h2 .num{
+    font-family:var(--mono);font-size:14px;color:var(--accent);
+    border:1px solid var(--border);border-radius:8px;padding:2px 9px;
+    background:var(--surface);
+  }
+  h3{font-size:18px;margin:30px 0 10px;color:var(--ink);}
+  .sub{color:var(--ink-dim);margin:2px 0 22px;font-size:14.5px;}
+  p{color:var(--ink-soft);}
+  a{color:var(--accent);text-decoration:none;}
+  a:hover{text-decoration:underline;}
+  code{
+    font-family:var(--mono);font-size:.86em;
+    background:var(--surface-2);border:1px solid var(--border);
+    padding:1px 6px;border-radius:5px;color:#cfe3f2;
+  }
+  .card{
+    background:var(--surface);
+    border:1px solid var(--border);
+    border-radius:14px;
+    padding:24px 26px;
+  }
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+  @media (max-width:760px){.grid2{grid-template-columns:1fr;}}
+
+  /* ---- pipeline diagram ---- */
+  .diagram{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:16px;padding:26px 20px;overflow-x:auto;
+  }
+  .diagram svg{display:block;min-width:760px;width:100%;height:auto;}
+  .legend{
+    display:flex;flex-wrap:wrap;gap:18px;margin-top:18px;
+    font-size:13px;color:var(--ink-dim);font-family:var(--mono);
+  }
+  .legend span{display:inline-flex;align-items:center;gap:8px;}
+  .swatch{width:14px;height:14px;border-radius:4px;display:inline-block;}
+
+  /* ---- tables ---- */
+  .tablewrap{overflow-x:auto;border:1px solid var(--border);border-radius:14px;}
+  table{border-collapse:collapse;width:100%;font-size:14px;min-width:680px;}
+  thead th{
+    text-align:left;background:var(--surface-2);
+    color:var(--ink);font-weight:600;
+    padding:13px 16px;border-bottom:1px solid var(--border);
+    position:sticky;top:0;
+  }
+  tbody td{padding:12px 16px;border-bottom:1px solid var(--border);color:var(--ink-soft);vertical-align:top;}
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr:nth-child(even){background:rgba(255,255,255,.014);}
+  td .mod{font-family:var(--mono);color:#cfe3f2;font-size:13px;white-space:nowrap;}
+  td .ports{font-family:var(--mono);font-size:12px;color:var(--ink-dim);}
+  .lat{font-family:var(--mono);font-size:12px;white-space:nowrap;}
+  .lat.comb{color:var(--amber);}
+  .lat.reg{color:var(--green);}
+  .lat.fsm{color:var(--accent-2);}
+
+  /* ---- math blocks ---- */
+  .math{
+    font-family:var(--mono);font-size:13.5px;line-height:1.85;
+    background:var(--surface-2);border:1px solid var(--border);
+    border-left:3px solid var(--accent);border-radius:0 10px 10px 0;
+    padding:16px 20px;overflow-x:auto;color:#d6e4f0;margin:14px 0;
+  }
+  .math .c{color:var(--ink-dim);}        /* comment */
+  .math .k{color:var(--pink);}           /* keyword/op */
+  .math .v{color:var(--amber);}          /* literal/const */
+  .math .f{color:var(--accent);}         /* function */
+
+  ul.tight{margin:10px 0;padding-left:22px;}
+  ul.tight li{margin:6px 0;color:var(--ink-soft);}
+  .kv{font-family:var(--mono);color:var(--green);}
+
+  .note{
+    background:rgba(242,185,75,.07);border:1px solid rgba(242,185,75,.3);
+    border-radius:10px;padding:14px 18px;font-size:14.5px;color:#f1dcae;
+  }
+  .note b{color:var(--amber);}
+
+  /* zig-zag mini-grid */
+  .zz{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;max-width:300px;margin:8px 0;}
+  .zz div{
+    aspect-ratio:1;display:flex;align-items:center;justify-content:center;
+    font-family:var(--mono);font-size:11px;border-radius:4px;
+    background:var(--surface-2);border:1px solid var(--border);color:var(--ink-dim);
+  }
+  .zz div.dc{background:rgba(78,161,211,.18);border-color:var(--accent);color:#cfe3f2;}
+
+  footer{
+    border-top:1px solid var(--border);padding-top:26px;
+    color:var(--ink-dim);font-size:13px;font-family:var(--mono);
+    display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <p class="eyebrow">SystemVerilog &middot; Icarus Verilog &middot; Hardware Architecture</p>
+    <h1>Baseline <span class="grad">JPEG Decoder</span></h1>
+    <p class="lede">
+      A synthesisable, fully verified hardware decoder for the baseline ITU&#8209;T&nbsp;T.81
+      JPEG profile: sequential DCT with Huffman entropy coding. It decodes grayscale and
+      YCbCr&nbsp;4:4:4 / 4:2:0 colour images entirely on-chip, streaming a byte memory in
+      and producing one RGB pixel per emitted beat. The datapath is written for clarity and
+      bit-exact verifiability rather than minimal area &mdash; every fixed-point operation is
+      matched, bit for bit, to a Python golden model that is itself cross-checked against PIL.
+    </p>
+    <div class="badges">
+      <span class="badge">ITU-T T.81 baseline</span>
+      <span class="badge">SystemVerilog-2012</span>
+      <span class="badge">Grayscale &middot; 4:4:4 &middot; 4:2:0</span>
+      <span class="badge">COSQ=13 &middot; COLQ=10 fixed-point</span>
+      <span class="badge ok">&#10003; 12/12 testbenches PASS</span>
+    </div>
+  </header>
+
+  <!-- ============ PIPELINE ============ -->
+  <section id="pipeline">
+    <h2><span class="num">01</span> Pipeline</h2>
+    <p class="sub">From raw <code>.jpg</code> bytes in memory to streamed RGB pixels out.</p>
+
+    <div class="diagram">
+      <svg viewBox="0 0 980 440" role="img" aria-label="JPEG decoder pipeline block diagram">
+        <defs>
+          <marker id="arw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#7d8b9a"/>
+          </marker>
+          <style>
+            .blk{fill:#1d2733;stroke:#2a3644;stroke-width:1.5;rx:10;}
+            .blk.ctrl{stroke:#9d7cff;}
+            .blk.dp{stroke:#4ea1d3;}
+            .blk.mem{stroke:#56d695;}
+            .blk.out{stroke:#f06b9b;}
+            .t{fill:#e6edf3;font-family:var(--mono,monospace);font-size:13px;font-weight:600;}
+            .ts{fill:#7d8b9a;font-family:var(--sans,sans-serif);font-size:10.5px;}
+            .flow{stroke:#7d8b9a;stroke-width:1.6;fill:none;}
+            .side{stroke:#f2b94b;stroke-width:1.4;fill:none;stroke-dasharray:4 3;}
+            .sl{fill:#f2b94b;font-family:var(--mono,monospace);font-size:10px;}
+          </style>
+        </defs>
+
+        <!-- byte memory -->
+        <rect class="blk mem" x="20" y="180" width="120" height="64" rx="10"/>
+        <text class="t" x="80" y="208" text-anchor="middle">byte memory</text>
+        <text class="ts" x="80" y="226" text-anchor="middle">async .jpg bytes</text>
+
+        <!-- header_parser -->
+        <rect class="blk ctrl" x="190" y="40" width="150" height="68" rx="10"/>
+        <text class="t" x="265" y="68" text-anchor="middle">header_parser</text>
+        <text class="ts" x="265" y="86" text-anchor="middle">markers &rarr; tables,</text>
+        <text class="ts" x="265" y="99" text-anchor="middle">frame/scan params</text>
+
+        <!-- tables note -->
+        <rect class="blk" x="190" y="0" width="380" height="24" rx="7" fill="#161d27" stroke="#2a3644"/>
+        <text class="sl" x="200" y="16">quant tables (qmem)  +  4&times; Huffman tables (DC0/DC1/AC0/AC1)</text>
+
+        <!-- bit_reader -->
+        <rect class="blk ctrl" x="190" y="180" width="120" height="64" rx="10"/>
+        <text class="t" x="250" y="208" text-anchor="middle">bit_reader</text>
+        <text class="ts" x="250" y="226" text-anchor="middle">MSB-first, FF00</text>
+
+        <!-- huffman_decoder -->
+        <rect class="blk ctrl" x="350" y="180" width="140" height="64" rx="10"/>
+        <text class="t" x="420" y="204" text-anchor="middle">huffman_decoder</text>
+        <text class="ts" x="420" y="221" text-anchor="middle">1 block &rarr; 64 ZZ</text>
+        <text class="ts" x="420" y="234" text-anchor="middle">coeffs</text>
+
+        <!-- dequant_zigzag -->
+        <rect class="blk dp" x="530" y="180" width="140" height="64" rx="10"/>
+        <text class="t" x="600" y="204" text-anchor="middle">dequant_zigzag</text>
+        <text class="ts" x="600" y="221" text-anchor="middle">&times;Q, ZZ&rarr;raster</text>
+        <text class="ts" x="600" y="234" text-anchor="middle">1-cyc</text>
+
+        <!-- idct_2d -->
+        <rect class="blk dp" x="710" y="180" width="120" height="64" rx="10"/>
+        <text class="t" x="770" y="204" text-anchor="middle">idct_2d</text>
+        <text class="ts" x="770" y="221" text-anchor="middle">2&times; 1-D pass</text>
+        <text class="ts" x="770" y="234" text-anchor="middle">+ level shift</text>
+
+        <!-- plane buffers -->
+        <rect class="blk mem" x="710" y="300" width="120" height="64" rx="10"/>
+        <text class="t" x="770" y="328" text-anchor="middle">plane buffers</text>
+        <text class="ts" x="770" y="346" text-anchor="middle">3 &times; 4096 B</text>
+
+        <!-- upsample -->
+        <rect class="blk dp" x="530" y="300" width="140" height="64" rx="10"/>
+        <text class="t" x="600" y="324" text-anchor="middle">NN upsample</text>
+        <text class="ts" x="600" y="341" text-anchor="middle">chroma replicate</text>
+        <text class="ts" x="600" y="354" text-anchor="middle">(4:2:0)</text>
+
+        <!-- ycbcr_to_rgb -->
+        <rect class="blk dp" x="350" y="300" width="140" height="64" rx="10"/>
+        <text class="t" x="420" y="328" text-anchor="middle">ycbcr_to_rgb</text>
+        <text class="ts" x="420" y="346" text-anchor="middle">COLQ=10 matrix</text>
+
+        <!-- RGB out -->
+        <rect class="blk out" x="190" y="300" width="120" height="64" rx="10"/>
+        <text class="t" x="250" y="328" text-anchor="middle">RGB out</text>
+        <text class="ts" x="250" y="346" text-anchor="middle">px_valid stream</text>
+
+        <!-- flows: header path -->
+        <path class="flow" d="M140,200 C160,200 168,90 188,80" marker-end="url(#arw)"/>
+        <!-- header tables up to bus -->
+        <path class="side" d="M265,40 L265,24" marker-end="url(#arw)"/>
+        <!-- byte mem to bit_reader -->
+        <path class="flow" d="M140,212 L188,212" marker-end="url(#arw)"/>
+        <!-- bit_reader to huffman -->
+        <path class="flow" d="M310,212 L348,212" marker-end="url(#arw)"/>
+        <!-- huffman to dequant -->
+        <path class="flow" d="M490,212 L528,212" marker-end="url(#arw)"/>
+        <!-- dequant to idct -->
+        <path class="flow" d="M670,212 L708,212" marker-end="url(#arw)"/>
+        <!-- idct to plane -->
+        <path class="flow" d="M770,244 L770,298" marker-end="url(#arw)"/>
+        <!-- plane to upsample -->
+        <path class="flow" d="M710,332 L672,332" marker-end="url(#arw)"/>
+        <!-- upsample to color -->
+        <path class="flow" d="M530,332 L492,332" marker-end="url(#arw)"/>
+        <!-- color to rgb out -->
+        <path class="flow" d="M350,332 L312,332" marker-end="url(#arw)"/>
+        <!-- tables down to huffman (dashed) -->
+        <path class="side" d="M340,74 C420,74 420,150 420,178" marker-end="url(#arw)"/>
+        <text class="sl" x="430" y="120">tables &rarr; decoder</text>
+        <!-- qtab to dequant -->
+        <path class="side" d="M520,24 C600,40 600,150 600,178" marker-end="url(#arw)"/>
+      </svg>
+      <div class="legend">
+        <span><i class="swatch" style="background:#56d695"></i>memory / buffers</span>
+        <span><i class="swatch" style="background:#9d7cff"></i>control &amp; entropy</span>
+        <span><i class="swatch" style="background:#4ea1d3"></i>datapath</span>
+        <span><i class="swatch" style="background:#f06b9b"></i>output</span>
+        <span><i class="swatch" style="background:#f2b94b"></i>table side-channel</span>
+      </div>
+    </div>
+
+    <p style="margin-top:18px">
+      The top-level <code>jpeg_decoder</code> runs a single control FSM through three phases.
+      <b style="color:var(--ink)">HEADER</b>: <code>header_parser</code> walks the file from byte 0, decodes
+      markers, derives the Huffman tables (Annex&nbsp;C), and streams quant + Huffman tables onto
+      write buses. <b style="color:var(--ink)">DECODE</b>: per MCU, each 8&times;8 block flows
+      <code>bit_reader</code> &rarr; <code>huffman_decoder</code> &rarr; <code>dequant_zigzag</code>
+      &rarr; <code>idct_2d</code> &rarr; component plane RAM. <b style="color:var(--ink)">OUTPUT</b>:
+      raster-scan each output pixel, nearest-neighbour-upsample chroma, colour-convert, and emit
+      <code>px_valid</code> with its <code>(x,&nbsp;y)</code>.
+    </p>
+  </section>
+
+  <!-- ============ MODULE REFERENCE ============ -->
+  <section id="modules">
+    <h2><span class="num">02</span> Module reference</h2>
+    <p class="sub">Every RTL module under <code>rtl/</code>. Latency is per item processed (block, pixel, or bit).</p>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>Module</th><th>Function</th><th>Latency</th><th>Key ports</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="mod">jpeg_pkg</span></td>
+            <td>Shared package: fixed-point widths, <code>sround</code>, <code>clamp8</code>, <code>zigzag()</code>, YCbCr constants. Imported by every module.</td>
+            <td class="lat">&mdash;</td>
+            <td class="ports">COSQ, COLQ, COEF_W=16, DEQ_W=32, PIX_W=8, MAX_PLANE=4096</td>
+          </tr>
+          <tr>
+            <td><span class="mod">idct_1d</span></td>
+            <td>One 1-D inverse DCT: <code>dout[i]=sround(&Sigma; K[j][i]&middot;din[j])</code>. Building block / unit-test target for the cosine math.</td>
+            <td class="lat comb">combinational</td>
+            <td class="ports">din[0:7], dout[0:7] (signed 32)</td>
+          </tr>
+          <tr>
+            <td><span class="mod">idct_2d</span></td>
+            <td>Full 2-D IDCT as two inlined 1-D passes (rows then columns), then level-shift +128 and clamp to a pixel.</td>
+            <td class="lat reg">1 cycle</td>
+            <td class="ports">in_valid, in_blk[0:63], out_valid, out_pix[0:63]</td>
+          </tr>
+          <tr>
+            <td><span class="mod">dequant_zigzag</span></td>
+            <td>Multiply each zig-zag coefficient by its quant-table entry and scatter into raster order: <code>deq[zigzag(k)] = coeff[k]&middot;qtab[k]</code>.</td>
+            <td class="lat reg">1 cycle</td>
+            <td class="ports">in_valid, coeff_zz[0:63], qtab[0:63], deq_blk[0:63]</td>
+          </tr>
+          <tr>
+            <td><span class="mod">ycbcr_to_rgb</span></td>
+            <td>JFIF full-range YCbCr&rarr;RGB with COLQ=10 fixed-point constants and per-channel clamp.</td>
+            <td class="lat comb">combinational</td>
+            <td class="ports">y, cb, cr &rarr; r, g, b (8-bit)</td>
+          </tr>
+          <tr>
+            <td><span class="mod">bit_reader</span></td>
+            <td>Serial MSB-first bit source over the async byte memory. A small fetch FSM handles <code>FF&nbsp;00</code> byte-stuffing and stops on a real marker; <code>align</code> drops to the next byte boundary (after RSTn).</td>
+            <td class="lat fsm">FSM, 1&ndash;2 cyc/byte</td>
+            <td class="ports">start, start_addr, pop, align, o_baddr, i_bdata, cur_valid, cur_bit, marker_seen, marker_code</td>
+          </tr>
+          <tr>
+            <td><span class="mod">huffman_decoder</span></td>
+            <td>Decodes one 8&times;8 block per <code>blk_start</code> into 64 zig-zag coefficients. Holds 4 derived tables (DC0/DC1/AC0/AC1); runs the DC/AC canonical-Huffman + receive_extend FSM. Instantiates <code>bit_reader</code> internally.</td>
+            <td class="lat fsm">FSM, per block</td>
+            <td class="ports">ld_* (table load), blk_start, sel_td, sel_ta, dc_pred_in/out, blk_done, coeff[0:63], marker_seen</td>
+          </tr>
+          <tr>
+            <td><span class="mod">header_parser</span></td>
+            <td>Walks the file, parses SOI/APPn/COM/DQT/SOF0/DHT/DRI/SOS. Derives Huffman tables per Annex&nbsp;C and streams quant + Huffman tables out on write buses; exposes frame &amp; scan parameters; captures <code>scan_addr</code>.</td>
+            <td class="lat fsm">FSM, header walk</td>
+            <td class="ports">start, done, img_width/height, num_comp, scan_addr, restart_interval, comp_*, q_we/q_*, h_we/h_*</td>
+          </tr>
+          <tr>
+            <td><span class="mod">jpeg_decoder</span></td>
+            <td>Top level. Single control FSM: HEADER &rarr; DECODE (per-MCU block loop, DC prediction, restart handling) &rarr; OUTPUT (raster scan, NN chroma upsample, colour convert). Owns 3 plane RAMs.</td>
+            <td class="lat fsm">FSM, whole image</td>
+            <td class="ports">start, o_baddr, i_bdata, file_len, px_valid, px_x/px_y, px_r/g/b, done, out_width/out_height</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ============ FIXED-POINT MATH ============ -->
+  <section id="math">
+    <h2><span class="num">03</span> Fixed-point math</h2>
+    <p class="sub">All constants live in <code>jpeg_pkg</code> and are generated-matched to <code>tools/gen_golden.py</code>; changing one without the other breaks bit-exactness.</p>
+
+    <h3>Rounding &amp; clamping primitives</h3>
+    <div class="math">
+<span class="f">sround</span>(q, val) = (val <span class="k">+</span> (<span class="v">1</span> <span class="k">&lt;&lt;</span> (q<span class="k">-</span><span class="v">1</span>))) <span class="k">&gt;&gt;&gt;</span> q        <span class="c">// round-half-up via arithmetic shift</span>
+<span class="f">clamp8</span>(v) = <span class="v">0</span> if v&lt;0 &middot; <span class="v">255</span> if v&gt;255 &middot; else v   <span class="c">// signed longint &rarr; [0,255] pixel</span>
+    </div>
+    <p>Both operate on a signed <code>longint</code> accumulator and are byte-identical to the Python
+       golden model (Python's <code>&gt;&gt;</code> floors toward &minus;&infin;, matching SystemVerilog <code>&gt;&gt;&gt;</code>).</p>
+
+    <div class="grid2">
+      <div>
+        <h3>IDCT cosine ROM &mdash; <span class="kv">COSQ = 13</span></h3>
+        <p>A 64-entry, 16-bit signed ROM (<code>rtl/idct_cos.hex</code>), indexed <code>u*8 + x</code>:</p>
+        <div class="math">
+K[u][x] = round( <span class="v">0.5</span> &middot; C(u) &middot; cos((<span class="v">2</span>x<span class="k">+</span><span class="v">1</span>)&middot;u&middot;&pi;/<span class="v">16</span>) &middot; <span class="v">2</span><sup>COSQ</sup> )
+   C(<span class="v">0</span>) = <span class="v">1</span>/&radic;2 ,  else <span class="v">1</span>      <span class="c">// range &minus;4017 .. 4017</span>
+        </div>
+        <p>The 2-D IDCT is two 1-D passes sharing this ROM, with an <code>sround</code> after each pass:</p>
+        <div class="math">
+<span class="c">// pass 1 (rows), r = 0..7</span>
+tmp[r][x] = <span class="f">sround</span>(COSQ, &Sigma;<sub>u</sub> cos[u*8+x] &middot; in[r*8+u])
+<span class="c">// pass 2 (cols), per column x</span>
+res[y]    = <span class="f">sround</span>(COSQ, &Sigma;<sub>v</sub> cos[v*8+y] &middot; tmp[v][x])
+out[y*8+x] = <span class="f">clamp8</span>( res[y] <span class="k">+</span> <span class="v">128</span> )   <span class="c">// level shift</span>
+        </div>
+        <p class="sub" style="margin-bottom:0">Accumulation is in a signed <code>longint</code> (IACC_W = 48 budgeted); the cosine network is fully combinational and registered once at the <code>idct_2d</code> output (1-cycle latency).</p>
+      </div>
+
+      <div>
+        <h3>YCbCr &rarr; RGB &mdash; <span class="kv">COLQ = 10</span></h3>
+        <p>JFIF full-range constants, each <code>round(coeff &middot; 2<sup>10</sup>)</code>:</p>
+        <div class="math">
+C_CR_R = <span class="v">1436</span>  <span class="c">// 1.402000</span>
+C_CB_G = <span class="v">352</span>   <span class="c">// 0.344136</span>
+C_CR_G = <span class="v">731</span>   <span class="c">// 0.714136</span>
+C_CB_B = <span class="v">1815</span>  <span class="c">// 1.772000</span>
+        </div>
+        <div class="math">
+cbm = cb <span class="k">-</span> <span class="v">128</span> ;  crm = cr <span class="k">-</span> <span class="v">128</span>   <span class="c">// signed</span>
+r = <span class="f">clamp8</span>( y <span class="k">+</span> <span class="f">sround</span>(COLQ, C_CR_R&middot;crm) )
+g = <span class="f">clamp8</span>( y <span class="k">-</span> <span class="f">sround</span>(COLQ, C_CB_G&middot;cbm <span class="k">+</span> C_CR_G&middot;crm) )
+b = <span class="f">clamp8</span>( y <span class="k">+</span> <span class="f">sround</span>(COLQ, C_CB_B&middot;cbm) )
+        </div>
+        <p>For grayscale (<code>num_comp == 1</code>) the converter is bypassed: <code>R = G = B = Y</code>.</p>
+
+        <h3 style="margin-top:24px">Level shift &amp; clamp</h3>
+        <p style="margin-top:0">JPEG samples are stored centred about zero. After the IDCT, each pixel is shifted by <code>+128</code> and clamped into <code>[0, 255]</code> by <code>clamp8</code> &mdash; the only place output saturation occurs in the luma/IDCT path.</p>
+      </div>
+    </div>
+
+    <h3>Zig-zag ordering</h3>
+    <p>Entropy decoding produces coefficients in zig-zag scan order; <code>dequant_zigzag</code> scatters them
+       into natural raster order via <code>zigzag(k)</code> (identical to <code>ZIGZAG[]</code> in the golden model).
+       The DC term (k=0) lands at raster index 0:</p>
+    <div class="zz" id="zzgrid" aria-label="zig-zag to raster mapping, cell shows raster index"></div>
+    <p class="sub" style="margin-top:4px">Each cell shows the raster index that receives the k-th zig-zag coefficient (cells laid out in raster order; the highlighted cell is the DC coefficient).</p>
+  </section>
+
+  <!-- ============ VERIFICATION ============ -->
+  <section id="verification">
+    <h2><span class="num">04</span> Verification methodology</h2>
+    <p class="sub">A single golden model is the source of truth for both the constants and every test vector.</p>
+
+    <div class="card">
+      <ul class="tight">
+        <li><b style="color:var(--ink)">1 &mdash; Golden model.</b> <code>tools/gen_golden.py</code> is a from-scratch
+            baseline-JPEG decoder whose arithmetic (fixed-point IDCT, de-zigzag, YCbCr&rarr;RGB constants and
+            rounding) is bit-identical to the RTL datapath.</li>
+        <li><b style="color:var(--ink)">2 &mdash; Cross-check vs PIL.</b> The model generates small JPEGs with
+            Pillow, decodes them itself, and compares its final RGB against PIL/libjpeg. This proves the golden
+            model is itself correct (tolerance a few LSB &mdash; libjpeg uses a different integer IDCT).</li>
+        <li><b style="color:var(--ink)">3 &mdash; Bit-exact vectors.</b> The model emits hex vectors at <em>every</em>
+            pipeline stage &mdash; entropy bytes, zig-zag coefficients, dequantised blocks, IDCT pixel blocks, plane
+            data, and final RGB &mdash; plus the shared cosine ROM, all read by RTL TBs via <code>$readmemh</code>.</li>
+        <li><b style="color:var(--ink)">4 &mdash; Self-checking testbenches.</b> Each TB drives its module from the
+            golden vectors and compares output bit-for-bit, printing exactly <code>PASS</code> or <code>FAIL</code>
+            (with the first mismatch: index, expected, got). The end-to-end <code>tb_jpeg_decoder</code> must match
+            <code>&lt;img&gt;/rgb.hex</code> exactly for all five images.</li>
+      </ul>
+
+      <div class="note" style="margin-top:6px">
+        <b>4:2:0 is golden-anchored.</b> PIL/libjpeg use &ldquo;fancy&rdquo; (triangle) chroma upsampling, whereas
+        this decoder uses nearest-neighbour (replicate). For the subsampled <code>color32_420</code> image the
+        PIL diff is therefore <em>informational only</em>; correctness is anchored to the golden model's own
+        nearest-neighbour result, which the RTL reproduces bit-exactly. All other images (4:4:4 / grayscale) match
+        PIL within a few LSB.
+      </div>
+
+      <h3 style="margin-top:26px">Regression status</h3>
+      <p style="margin-top:0">Run via <code>make test</code> / <code>run_all.sh</code> (Icarus Verilog, <code>iverilog -g2012</code>).
+         Every testbench currently reports <span class="kv">PASS</span>:</p>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Testbench</th><th>Covers</th><th>Vectors / image</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mod">tb_idct1d</span></td><td>idct_1d cosine math</td><td>64 vectors &times; 8</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_idct2d</span></td><td>idct_2d full transform</td><td>N blocks, raster</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_dequant_zigzag</span></td><td>dequant + de-zigzag</td><td>N blocks</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_ycbcr_to_rgb</span></td><td>colour conversion</td><td>N pixels</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_bit_reader</span></td><td>bit source / FF-stuffing / markers</td><td>crafted stream</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_huffman_decoder</span></td><td>block entropy decode</td><td>gray16 (4 blocks)</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_header_parser</span></td><td>marker / table parse</td><td>gray8, color16</td><td class="lat reg">PASS</td></tr>
+            <tr><td><span class="mod">tb_jpeg_decoder</span></td><td>full end-to-end RGB</td><td>gray8, gray16, color16, color32, color32_420</td><td class="lat reg">PASS</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ LIMITATIONS ============ -->
+  <section id="limitations">
+    <h2><span class="num">05</span> Limitations &amp; future work</h2>
+    <div class="grid2">
+      <div class="card">
+        <h3 style="margin-top:0">Current scope</h3>
+        <ul class="tight">
+          <li><b style="color:var(--ink)">Baseline only.</b> Sequential DCT + Huffman (ITU-T&nbsp;T.81 baseline).
+              Progressive and arithmetic-coded JPEG are not supported.</li>
+          <li><b style="color:var(--ink)">Geometry cap.</b> Plane buffers are sized <code>MAX_W&times;MAX_H = 64&times;64</code>
+              (3&times;4096-byte planes); larger images would need bigger plane RAMs or a tiled/streaming buffer.</li>
+          <li><b style="color:var(--ink)">Combinational IDCT.</b> The 2-D IDCT is two fully combinational 1-D passes
+              registered once &mdash; clear and verifiable, but area-hungry (64 multipliers materialised) and a long
+              critical path. Not minimised for ASIC/FPGA area or fmax.</li>
+          <li><b style="color:var(--ink)">Nearest-neighbour upsampling.</b> Chroma is replicated, not interpolated,
+              so 4:2:0 output differs from libjpeg's fancy upsampling (see &sect;04).</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">Possible extensions</h3>
+        <ul class="tight">
+          <li>Pipelined / folded IDCT (e.g. row-column with a transpose RAM and shared multipliers) to cut area
+              and shorten the critical path.</li>
+          <li>Larger and parameterisable geometry with an external-memory frame buffer.</li>
+          <li>Bilinear / &ldquo;fancy&rdquo; chroma upsampling to match libjpeg on subsampled images.</li>
+          <li>Support for additional subsampling factors (4:2:2, 4:1:1) and multi-scan / progressive decode.</li>
+          <li>A streaming AXI / Avalon front-end in place of the simple async byte-memory port.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Baseline JPEG decoder &mdash; architecture reference</span>
+    <span>SystemVerilog-2012 &middot; verified with Icarus Verilog</span>
+  </footer>
+
+</div>
+
+<script>
+  // Build the zig-zag mini-grid (laid out in raster order; value = raster index
+  // that receives the k-th zig-zag coefficient). Mirrors jpeg_pkg::zigzag().
+  (function(){
+    var ZZ=[0,1,8,16,9,2,3,10,17,24,32,25,18,11,4,5,12,19,26,33,40,48,41,34,
+            27,20,13,6,7,14,21,28,35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,
+            58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63];
+    // raster cell r -> the zig-zag index k whose target is r
+    var cell=new Array(64);
+    for(var k=0;k<64;k++){cell[ZZ[k]]=k;}
+    var g=document.getElementById('zzgrid');
+    if(!g)return;
+    for(var r=0;r<64;r++){
+      var d=document.createElement('div');
+      d.textContent=cell[r];
+      if(r===0)d.className='dc';
+      d.title='raster '+r+' ← zig-zag '+cell[r];
+      g.appendChild(d);
+    }
+  })();
+</script>
+</body>
+</html>

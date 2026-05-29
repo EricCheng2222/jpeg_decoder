@@ -1,0 +1,9 @@
+# simulation build artifacts
+build/
+*.vvp
+*.vcd
+*.log
+
+# python
+__pycache__/
+*.pyc

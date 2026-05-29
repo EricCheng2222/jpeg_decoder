@@ -1,0 +1,12 @@
+width 8
+height 8
+ncomp 1
+hmax 1
+vmax 1
+mcux 1
+mcuy 1
+restart 0
+nbytes 349
+sos_pos 328
+nblocks 1
+comp id=1 h=1 v=1 tq=0 td=0 ta=0
